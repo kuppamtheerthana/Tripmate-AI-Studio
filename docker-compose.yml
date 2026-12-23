@@ -1,0 +1,80 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SQL_USER:-tripmate}
+      POSTGRES_PASSWORD: ${SQL_PASSWORD:-tripmate_dev_password}
+      POSTGRES_DB: ${SQL_DB_NAME:-tripmate}
+    ports:
+      - "5432:5432"
+    volumes:
+      - tripmate_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SQL_USER:-tripmate} -d ${SQL_DB_NAME:-tripmate}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${SQL_USER:-tripmate}:${SQL_PASSWORD:-tripmate_dev_password}@db:5432/${SQL_DB_NAME:-tripmate}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      AVIATIONSTACK_API_KEY: ${AVIATIONSTACK_API_KEY:-}
+      FRONTEND_ORIGIN: ${APP_URL:-http://localhost:3000}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      LANGGRAPH_STRICT_MSGPACK: "true"
+      EXTERNAL_API_TIMEOUT_SECONDS: ${EXTERNAL_API_TIMEOUT_SECONDS:-7.0}
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\""]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      FASTAPI_URL: http://backend:8000
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      SQL_HOST: db
+      SQL_PORT: ${SQL_PORT:-5432}
+      SQL_USER: ${SQL_USER:-tripmate}
+      SQL_PASSWORD: ${SQL_PASSWORD:-tripmate_dev_password}
+      SQL_ADMIN_USER: ${SQL_ADMIN_USER:-${SQL_USER:-tripmate}}
+      SQL_ADMIN_PASSWORD: ${SQL_ADMIN_PASSWORD:-${SQL_PASSWORD:-tripmate_dev_password}}
+      SQL_DB_NAME: ${SQL_DB_NAME:-tripmate}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      AVIATIONSTACK_API_KEY: ${AVIATIONSTACK_API_KEY:-}
+    ports:
+      - "3000:3000"
+    command: ["sh", "-c", "npx drizzle-kit push --config=src/db/drizzle.config.ts --force && npm start"]
+
+volumes:
+  tripmate_pgdata:

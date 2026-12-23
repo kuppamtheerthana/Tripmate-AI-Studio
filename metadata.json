@@ -1,0 +1,6 @@
+{
+  "name": "TripMate AI",
+  "description": "Intelligent multi-agent travel planner with LangGraph orchestration, personalized itineraries, flight and hotel research, budget optimization, interactive maps, and conversational trip editing backed by PostgreSQL.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
