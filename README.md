@@ -2,6 +2,8 @@
 
 Intelligent multi-agent travel planner built with React, TypeScript, Express, Python FastAPI, LangGraph, and PostgreSQL. TripMate AI researches destinations, flights, and hotels, builds day-by-day itineraries, optimizes budgets, visualizes trips on interactive maps, compares destinations, and supports conversational trip editing.
 
+Project URL: https://tripmate-ai-9236.ai.studio/
+
 ## Architecture
 
 - **Frontend (`src/`)**: React 19 + TypeScript + Vite + Tailwind CSS v4 with URL-based History routing, Leaflet interactive maps, and Recharts budget breakdowns.
