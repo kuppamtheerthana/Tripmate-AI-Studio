@@ -179,6 +179,52 @@ function buildFastApiHeaders(userUid?: string): Record<string, string> {
   return headers;
 }
 
+const FASTAPI_HEALTH_CACHE_TTL_MS = 15_000;
+let fastApiHealthCache: {
+  baseUrl: string;
+  available: boolean;
+  expiresAt: number;
+} | null = null;
+
+async function resolveAvailableFastApiUrl(): Promise<string | null> {
+  const baseUrl = getFastApiBaseUrl();
+  const token = process.env.INTERNAL_SERVICE_TOKEN?.trim();
+  if (!baseUrl || !token) return null;
+
+  const now = Date.now();
+  if (
+    fastApiHealthCache &&
+    fastApiHealthCache.baseUrl === baseUrl &&
+    now < fastApiHealthCache.expiresAt
+  ) {
+    return fastApiHealthCache.available ? baseUrl : null;
+  }
+
+  let available = false;
+  try {
+    const probe = await fetch(`${baseUrl}/health`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(1500),
+    });
+    if (probe.ok) {
+      const data = (await probe.json().catch(() => null)) as {
+        ok?: boolean;
+        service?: string;
+      } | null;
+      available = data?.ok === true && data?.service === 'tripmate-fastapi';
+    }
+  } catch {
+    available = false;
+  }
+
+  fastApiHealthCache = {
+    baseUrl,
+    available,
+    expiresAt: now + FASTAPI_HEALTH_CACHE_TTL_MS,
+  };
+  return available ? baseUrl : null;
+}
+
 async function forwardSseStream(
   res: express.Response,
   upstreamResponse: globalThis.Response,
@@ -227,8 +273,14 @@ async function forwardSseStream(
 }
 
 // Health endpoint
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, fastApiProxyEnabled: Boolean(getFastApiBaseUrl()) });
+app.get('/api/health', async (_req, res) => {
+  const fastApiConfigured = Boolean(getFastApiBaseUrl());
+  const fastApiUrl = await resolveAvailableFastApiUrl();
+  res.json({
+    ok: true,
+    fastApiProxyConfigured: fastApiConfigured,
+    fastApiProxyEnabled: Boolean(fastApiUrl),
+  });
 });
 
 // Session check (used on app load/refresh to restore HttpOnly cookie or Firebase session)
@@ -468,7 +520,7 @@ app.post('/api/trips/generate-stream', optionalAuth, async (req: AuthRequest, re
   };
 
   try {
-    const fastApiUrl = getFastApiBaseUrl();
+    const fastApiUrl = await resolveAvailableFastApiUrl();
     if (fastApiUrl) {
       const upstream = await fetch(`${fastApiUrl}/api/trips/generate-stream`, {
         method: 'POST',
@@ -584,7 +636,7 @@ app.post('/api/trips/compare', optionalAuth, async (req: AuthRequest, res) => {
   }
 
   try {
-    const fastApiUrl = getFastApiBaseUrl();
+    const fastApiUrl = await resolveAvailableFastApiUrl();
     if (fastApiUrl) {
       const upstream = await fetch(`${fastApiUrl}/api/trips/compare`, {
         method: 'POST',
@@ -621,7 +673,7 @@ app.post('/api/trips/chat', optionalAuth, async (req: AuthRequest, res) => {
   }
 
   try {
-    const fastApiUrl = getFastApiBaseUrl();
+    const fastApiUrl = await resolveAvailableFastApiUrl();
     let result: { reply: string; changesSummary: string[]; updatedPlan: TravelPlan };
 
     if (fastApiUrl) {
@@ -795,7 +847,7 @@ app.get('/api/trips/:threadId/checkpoints', requireAuth, async (req: AuthRequest
   const threadId = String(req.params.threadId);
   try {
     const existing = await getTripByThreadForUid(req.user!.uid, threadId);
-    const fastApiUrl = getFastApiBaseUrl();
+    const fastApiUrl = await resolveAvailableFastApiUrl();
 
     if (fastApiUrl) {
       const upstream = await fetch(
@@ -844,7 +896,7 @@ app.get('/api/trips/:threadId/checkpoints', requireAuth, async (req: AuthRequest
 
 app.post('/api/trips/:threadId/resume', requireAuth, async (req: AuthRequest, res) => {
   const threadId = String(req.params.threadId);
-  const fastApiUrl = getFastApiBaseUrl();
+  const fastApiUrl = await resolveAvailableFastApiUrl();
   if (!fastApiUrl) {
     res.status(503).json({
       error: 'Workflow resumption requires the Python FastAPI backend (FASTAPI_URL).',

@@ -7,11 +7,19 @@ Run locally inside backend/ after installing requirements:
 from fastapi.testclient import TestClient
 
 from app.budget import calculate_budget_breakdown
+from app.config import get_settings
 from app.integrations import guess_iata_code
 from app.main import app
 from app.schemas import FlightOption, HotelOption
 
 client = TestClient(app)
+TEST_INTERNAL_TOKEN = "test-internal-service-token"
+
+
+def _internal_headers(monkeypatch) -> dict[str, str]:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", TEST_INTERNAL_TOKEN)
+    get_settings.cache_clear()
+    return {"X-Internal-Service-Token": TEST_INTERNAL_TOKEN}
 
 
 def test_health_endpoint():
@@ -23,15 +31,23 @@ def test_health_endpoint():
     assert "providers" in body
 
 
-def test_generate_stream_rejects_empty_request():
-    res = client.post("/api/trips/generate-stream", json={})
-    assert res.status_code == 400
-    assert "travel request" in res.json()["detail"].lower()
+def test_generate_stream_rejects_empty_request(monkeypatch):
+    headers = _internal_headers(monkeypatch)
+    try:
+        res = client.post("/api/trips/generate-stream", json={}, headers=headers)
+        assert res.status_code == 400
+        assert "travel request" in res.json()["detail"].lower()
+    finally:
+        get_settings.cache_clear()
 
 
-def test_compare_validation_rejects_missing_fields():
-    res = client.post("/api/trips/compare", json={})
-    assert res.status_code == 422
+def test_compare_validation_rejects_missing_fields(monkeypatch):
+    headers = _internal_headers(monkeypatch)
+    try:
+        res = client.post("/api/trips/compare", json={}, headers=headers)
+        assert res.status_code == 422
+    finally:
+        get_settings.cache_clear()
 
 
 def test_guess_iata_code_lookup():
